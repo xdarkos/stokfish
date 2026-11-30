@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>♞ Stockfish Yönlendirici</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at top, #1e1e38, #0e0e19 70%); color: #eee; min-height: 100vh;
+    display: flex; align-items: flex-start; justify-content: center; }
+
+  #start-screen { position: fixed; inset: 0; background: radial-gradient(circle at top, #1e1e38, #0a0a14 70%);
+    display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; transition: opacity .35s; }
+  #start-screen.hidden { opacity: 0; pointer-events: none; }
+  .start-card { background: rgba(30,30,52,.95); border-radius: 20px; padding: 36px 32px; text-align: center;
+    max-width: 440px; width: 100%; border: 1px solid rgba(255,255,255,.1); box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+  .start-card h2 { margin: 0 0 8px; font-size: 28px; }
+  .start-card p { color: #9aa0c0; font-size: 15px; margin: 0 0 24px; }
+  .start-btn { display: block; width: 100%; padding: 18px; margin-bottom: 12px; border-radius: 12px;
+    border: none; font-size: 20px; font-weight: 800; cursor: pointer; transition: all .15s; font-family: inherit; }
+  .start-btn.white { background: linear-gradient(135deg, #f8f8f8, #d8d8d8); color: #111; }
+  .start-btn.black { background: linear-gradient(135deg, #383838, #050505); color: #fff; }
+  .start-btn:hover { transform: translateY(-2px); filter: brightness(1.08); }
+
+  #app { display: flex; gap: 24px; flex-wrap: wrap; justify-content: center; }
+  #board-container { display: flex; flex-direction: column; gap: 12px; width: min(92vw, 560px); }
+
+  #turn-banner { padding: 12px 20px; border-radius: 10px;
+    background: linear-gradient(135deg, rgba(46,204,113,.15), rgba(63,169,255,.12));
+    border: 2px solid #2ecc71; text-align: center; font-size: 15px; font-weight: 700;
+    letter-spacing: .5px; transition: all .25s; }
+  #turn-banner.opponent { background: linear-gradient(135deg, rgba(231,76,60,.15), rgba(241,196,15,.1)); border-color: #e74c3c; }
+  #turn-banner.thinking { background: rgba(241,196,15,.15); border-color: #f1c40f; color: #f7c948; }
+  #turn-banner.gameover { background: linear-gradient(135deg, rgba(46,204,113,.25), rgba(241,196,15,.2)); border-color: #f1c40f; }
+  #turn-banner.error { background: rgba(231,76,60,.2); border-color: #e74c3c; color: #ff9a8f; }
+
+  #board-wrap { position: relative; }
+  #board { width: 100%; aspect-ratio: 1/1; display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr);
+    border-radius: 10px; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,.6), 0 0 0 6px #2a2a44; }
+  .sq { position: relative; display: flex; align-items: center; justify-content: center;
+    font-size: min(8.5vw, 48px); cursor: pointer; user-select: none; transition: box-shadow .08s; }
+  .sq.light { background: #f0d9b5; } .sq.dark { background: #b58863; }
+  .sq.sel { box-shadow: inset 0 0 0 4px #f7c948; }
+  .sq.target::after { content: ''; position: absolute; width: 30%; height: 30%; border-radius: 50%; background: rgba(20,20,20,.28); }
+  .sq.target.capture::after { width: 88%; height: 88%; background: transparent; box-shadow: inset 0 0 0 5px rgba(20,20,20,.28); }
+
+  /* KALKIS KARESI — altin sari */
+  .sq.hint-from {
+    box-shadow: inset 0 0 0 5px #ffd700, inset 0 0 20px rgba(255,215,0,0.7) !important;
+    background-color: rgba(255,215,0,0.25) !important;
+    z-index: 5;
+  }
+  /* HEDEF KARE — parlak yesil + nabiz */
+  .sq.hint-to {
+    box-shadow: inset 0 0 0 6px #00ff88, inset 0 0 30px rgba(0,255,136,0.8) !important;
+    background-color: rgba(0,255,136,0.35) !important;
+    z-index: 6;
+    animation: pulseHint 0.9s ease-in-out infinite;
+  }
+  @keyframes pulseHint {
+    0%, 100% { box-shadow: inset 0 0 0 6px #00ff88, inset 0 0 30px rgba(0,255,136,0.8) !important; }
+    50%      { box-shadow: inset 0 0 0 9px #00ff88, inset 0 0 45px rgba(0,255,136,1) !important; }
+  }
+
+  /* Rakip icin — kirmizi */
+  .sq.bad-from {
+    box-shadow: inset 0 0 0 5px #ff4444, inset 0 0 20px rgba(255,68,68,0.7) !important;
+    background-color: rgba(255,68,68,0.2) !important;
+    z-index: 5;
+  }
+  .sq.bad-to {
+    box-shadow: inset 0 0 0 6px #ff4444, inset 0 0 30px rgba(255,68,68,0.8) !important;
+    background-color: rgba(255,68,68,0.3) !important;
+    z-index: 6;
+    animation: pulseBad 0.9s ease-in-out infinite;
+  }
+  @keyframes pulseBad {
+    0%, 100% { box-shadow: inset 0 0 0 6px #ff4444, inset 0 0 30px rgba(255,68,68,0.8) !important; }
+    50%      { box-shadow: inset 0 0 0 9px #ff4444, inset 0 0 45px rgba(255,68,68,1) !important; }
+  }
+
+  .piece { line-height: 1; pointer-events: none; position: relative; z-index: 3; }
+  .piece.w { color: #fff; text-shadow: 0 0 1px #000, 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000; }
+  .piece.b { color: #1b1b1b; text-shadow: 0 0 1px #fff, 1px 1px 0 #fff, -1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff; }
+
+  .badge {
+    position: absolute; top: 2px; right: 4px;
+    font-size: 18px; font-weight: 900; z-index: 20; pointer-events: none;
+    text-shadow: 0 0 3px #000, 1px 1px 0 #000;
+  }
+  .badge-from { color: #ffd700; animation: bobArrow 0.6s ease-in-out infinite alternate; }
+  .badge-to   { color: #00ff88; animation: bounce 0.5s ease-in-out infinite alternate; font-size: 22px; }
+  .badge-bad  { color: #ff4444; animation: bounce 0.5s ease-in-out infinite alternate; font-size: 22px; }
+  @keyframes bounce { from { transform: translateY(0); } to { transform: translateY(-6px); } }
+  @keyframes bobArrow { from { transform: scale(1); } to { transform: scale(1.25); } }
+
+  .coord { position: absolute; font-size: 10px; font-weight: 700; opacity: .55; pointer-events: none; }
+  .coord.f { bottom: 2px; right: 4px; } .coord.r { top: 2px; left: 4px; }
+  .sq.light .coord { color: #7a5a3a; } .sq.dark .coord { color: #f7ecd9; }
+  #arrows { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
+
+  /* TAHTA UZERINDE BUYUK OVERLAY */
+  #board-overlay {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    padding: 10px 22px; border-radius: 10px;
+    font-size: 17px; font-weight: 800; letter-spacing: .3px;
+    color: #001a0e; background: #00ff88;
+    border: 3px solid #fff;
+    box-shadow: 0 8px 25px rgba(0,255,136,0.7), 0 0 0 4px rgba(0,255,136,0.3);
+    z-index: 40; pointer-events: none; white-space: nowrap;
+    opacity: 0; transform: translateX(-50%) translateY(10px);
+    transition: opacity .25s, transform .25s;
+  }
+  #board-overlay.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #board-overlay.bad { background: #ff4444; color: #fff; box-shadow: 0 8px 25px rgba(255,68,68,0.7), 0 0 0 4px rgba(255,68,68,0.3); }
+  #board-overlay .tag { font-size: 12px; opacity: .85; display: block; margin-bottom: 2px; font-weight: 700; letter-spacing: 1px; }
+  #board-overlay .glyph { font-size: 20px; vertical-align: -3px; margin-right: 3px; }
+
+  aside#panel { width: 340px; max-width: 92vw; background: rgba(30,30,52,.72);
+    border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 20px; backdrop-filter: blur(10px);
+    box-shadow: 0 14px 40px rgba(0,0,0,.45); }
+  h1 { margin: 0 0 4px; font-size: 20px; } .sub { margin: 0 0 16px; font-size: 12px; color: #9aa0c0; }
+  .group { margin-bottom: 14px; }
+  .group > label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: #9aa0c0; margin-bottom: 6px; font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: #6a5cff; } .val { font-size: 11px; color: #9aa0c0; margin-left: 4px; }
+
+  #big-turn { padding: 16px; border-radius: 12px; background: rgba(255,255,255,.05); border: 2px solid rgba(255,255,255,.1);
+    text-align: center; margin-bottom: 14px; transition: all .25s; }
+  #big-turn.player { background: linear-gradient(135deg, rgba(46,204,113,.15), rgba(63,169,255,.12)); border-color: #2ecc71; }
+  #big-turn.opponent { background: linear-gradient(135deg, rgba(231,76,60,.15), rgba(241,196,15,.1)); border-color: #e74c3c; }
+  #big-turn.thinking { background: rgba(241,196,15,.12); border-color: #f1c40f; }
+  #big-turn.gameover { background: linear-gradient(135deg, rgba(46,204,113,.25), rgba(241,196,15,.2)); border-color: #f1c40f; }
+  #big-label { font-size: 11px; letter-spacing: 1.4px; color: #b8bcd9; text-transform: uppercase; margin-bottom: 6px; font-weight: 700; }
+  #big-move { font-size: 24px; font-weight: 800; line-height: 1.2; }
+  #big-move .glyph { font-size: 30px; vertical-align: -3px; margin-right: 4px; }
+  #big-move .arrow { color: #2ecc71; margin: 0 4px; }
+  #big-turn.opponent #big-move .arrow { color: #e74c3c; }
+  #big-sub { font-size: 12px; color: #a4a8c8; margin-top: 6px; min-height: 15px; }
+
+  .btn { width: 100%; padding: 11px; margin-bottom: 8px; border-radius: 9px; border: 1px solid rgba(255,255,255,.12);
+    background: rgba(255,255,255,.05); color: #e7e9f7; font-size: 14px; font-weight: 600; cursor: pointer;
+    transition: all .15s; text-align: center; font-family: inherit; }
+  .btn:hover { background: rgba(255,255,255,.11); } .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .btn.green { background: linear-gradient(135deg,#27ae60,#2ecc71); border-color: transparent; color: #fff; font-size: 15px; padding: 13px; }
+  .btn.green:hover { filter: brightness(1.12); } .btn.green:disabled { background: rgba(255,255,255,.05); color: #888; }
+
+  #history { max-height: 100px; overflow-y: auto; font-size: 12.5px; color: #c5c9e4; font-family: ui-monospace, monospace;
+    padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.06); line-height: 1.55; }
+  #history .now { color: #f7c948; font-weight: 700; } #history .ply { color: #7c82a8; display: inline-block; width: 22px; }
+  .note { margin-top: 14px; font-size: 11px; color: #6f7597; line-height: 1.5; border-top: 1px solid rgba(255,255,255,.07); padding-top: 12px; }
+</style>
+</head>
+<body>
+
+<div id="start-screen">
+  <div class="start-card">
+    <h2>♞ Stockfish Yönlendirici</h2>
+    <p>Hangi renkle oynamak istiyorsun?</p>
+    <button data-color="w" class="start-btn white">♔ Beyaz Oyna</button>
+    <button data-color="b" class="start-btn black">♚ Siyah Oyna</button>
+    <p style="margin-top:20px;font-size:12.5px;color:#6f7597;line-height:1.6;">Motor her hamlede tahtanın üzerinde dev bir yeşil işaretle ne oynayacağını gösterecek.</p>
+  </div>
+</div>
+
+<div id="app">
+  <div id="board-container">
+    <div id="turn-banner">Yükleniyor…</div>
+    <div id="board-wrap">
+      <div id="board"></div>
+      <svg id="arrows" viewBox="0 0 8 8" preserveAspectRatio="none">
+        <g id="arrow-lines"></g>
+      </svg>
+      <div id="board-overlay">
+        <span class="tag">OYNA</span>
+        <span class="content">—</span>
+      </div>
+    </div>
+  </div>
+
+  <aside id="panel">
+    <h1>♞ Stockfish Yönlendirici</h1>
+    <p class="sub">Stockfish 19 • Tahta üzerinde dev yönlendirme</p>
+
+    <div id="big-turn">
+      <div id="big-label">HAZIR</div>
+      <div id="big-move">Rengini seç</div>
+      <div id="big-sub"></div>
+    </div>
+
+    <div class="group">
+      <button class="btn green" id="btn-play-hint" disabled>▶ Önerilen hamleyi oyna</button>
+      <button class="btn" id="btn-undo">↩️ Geri Al</button>
+      <button class="btn" id="btn-new">🔄 Yeni Oyun</button>
+    </div>
+
+    <div class="group">
+      <label>Stockfish Düşünme Süresi <span class="val" id="power-val">1000 ms</span></label>
+      <input type="range" id="power" min="300" max="3000" step="100" value="1000" />
+    </div>
+
+    <div class="group">
+      <label>Hamle Geçmişi</label>
+      <div id="history"></div>
+    </div>
+
+    <div class="note">
+      Tarayıcıda Stockfish WASM çalışır. İlk açılışta motor dosyaları yüklenir.
+    </div>
+  </aside>
+</div>
+
+<script>
+/* ============================================================
+   STOCKFISH WASM
+   ============================================================ */
+const STOCKFISH_WORKER_URL = 'https://cdn.jsdelivr.net/npm/stockfish@19.0.1/src/stockfish-19-lite-single.js';
+let engine = null;
+let engineReady = false;
+let engineQueue = [];
+let currentToken = 0;
+let activeSearch = null;
+
+function initEngine() {
+  console.log('[SF] Motor yükleniyor:', STOCKFISH_WORKER_URL);
+  try {
+    engine = new Worker(STOCKFISH_WORKER_URL);
+  } catch (e) {
+    console.error('[SF] Worker oluşturulamadı:', e);
+    showEngineError('Motor yüklenemedi. İnternet bağlantını kontrol et.');
+    return;
+  }
+  engine.onmessage = (e) => {
+    const line = e.data;
+    if (typeof line !== 'string') return;
+
+    if (line === 'uciok') {
+      console.log('[SF] uciok alındı');
+      engine.postMessage('setoption name Threads value 1');
+      engine.postMessage('setoption name Hash value 16');
+      engine.postMessage('isready');
+    } else if (line === 'readyok') {
+      console.log('[SF] Motor hazır');
+      engineReady = true;
+      flushQueue();
+    } else if (line.startsWith('bestmove')) {
+      // "bestmove e2e4 ponder e7e5" veya "bestmove (none)" veya "bestmove 0000"
+      const rest = line.replace(/^bestmove\s+/, '').split(/\s+/)[0];
+      console.log('[SF] bestmove:', rest, '| activeSearch var mi:', !!activeSearch);
+      if (activeSearch) {
+        const resolve = activeSearch.resolve;
+        activeSearch = null;
+        resolve(rest);
+      }
+    }
+  };
+  engine.onerror = (err) => {
+    console.error('[SF] Worker hata:', err);
+    showEngineError('Motor hatası. Konsolu kontrol et.');
+  };
+  engine.postMessage('uci');
+}
+
+function flushQueue() {
+  while (engineQueue.length && engineReady) engineQueue.shift()();
+}
+function withEngine(fn) {
+  if (engineReady) fn();
+  else engineQueue.push(fn);
+}
+
+function askBestMove(fen, timeMs) {
+  return new Promise((resolve) => {
+    if (!engine) { resolve(null); return; }
+    withEngine(() => {
+      const myToken = ++currentToken;
+
+      // Onceki aramayi iptal et
+      if (activeSearch && activeSearch.resolve) {
+        const oldResolve = activeSearch.resolve;
+        activeSearch = null;
+        oldResolve(null);
+      }
+
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        if (activeSearch && activeSearch.token === myToken) activeSearch = null;
+        resolve(val);
+      };
+
+      activeSearch = { resolve: finish, token: myToken };
+
+      // Guvenlik zamanasimi — motor yanit vermezse null don
+      const timeoutMs = timeMs + 2500;
+      setTimeout(() => {
+        if (!done) {
+          console.warn('[SF] Zamanasimi, bestmove gelmedi');
+          finish(null);
+        }
+      }, timeoutMs);
+
+      // Pozisyonu gonder
+      engine.postMessage(`position fen ${fen}`);
+      // Aramayi baslat
+      engine.postMessage(`go movetime ${timeMs}`);
+    });
+  });
+}
+
+function showEngineError(msg) {
+  const banner = document.getElementById('turn-banner');
+  banner.textContent = '❌ ' + msg;
+  banner.className = 'error';
+}
+
+/* ============================================================
+   DURUM
+   ============================================================ */
+const game = new Chess();
+let playerColor = 'w', flipped = false, selected = null, hint = null, badHint = null;
+let engineMs = 1000, thinking = false, started = false;
+const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const boardEl = document.getElementById('board');
+const arrowsG = document.getElementById('arrow-lines');
+const overlayEl = document.getElementById('board-overlay');
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+function render() {
+  boardEl.innerHTML = '';
+  const board = game.board();
+  const legalTargets = new Map();
+  if (selected) {
+    for (const m of game.moves({ square: selected, verbose: true })) legalTargets.set(m.to, !!m.captured);
+  }
+
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const br = flipped ? 7 - r : r, bc = flipped ? 7 - c : c;
+    const piece = board[br][bc];
+    const file = 'abcdefgh'[bc], rank = 8 - br, square = file + rank;
+    const isLight = (br + bc) % 2 === 0;
+    const sqEl = document.createElement('div');
+    sqEl.className = 'sq ' + (isLight ? 'light' : 'dark');
+    sqEl.dataset.square = square;
+
+    if (selected === square) sqEl.classList.add('sel');
+    if (legalTargets.has(square)) {
+      sqEl.classList.add('target');
+      if (legalTargets.get(square)) sqEl.classList.add('capture');
+    }
+
+    // === IPUCU ISARETLERI ===
+    if (hint && hint.move) {
+      if (hint.move.from === square) {
+        sqEl.classList.add('hint-from');
+        const b = document.createElement('span');
+        b.className = 'badge badge-from';
+        b.textContent = '▶';
+        sqEl.appendChild(b);
+      }
+      if (hint.move.to === square) {
+        sqEl.classList.add('hint-to');
+        const b = document.createElement('span');
+        b.className = 'badge badge-to';
+        b.textContent = '🎯';
+        sqEl.appendChild(b);
+      }
+    }
+    if (badHint && badHint.move) {
+      if (badHint.move.from === square) {
+        sqEl.classList.add('bad-from');
+        const b = document.createElement('span');
+        b.className = 'badge badge-from';
+        b.textContent = '▶';
+        sqEl.appendChild(b);
+      }
+      if (badHint.move.to === square) {
+        sqEl.classList.add('bad-to');
+        const b = document.createElement('span');
+        b.className = 'badge badge-bad';
+        b.textContent = '💥';
+        sqEl.appendChild(b);
+      }
+    }
+
+    if (piece) {
+      const sp = document.createElement('span');
+      sp.className = 'piece ' + piece.color;
+      sp.textContent = GLYPH[piece.type];
+      sqEl.appendChild(sp);
+      sqEl.draggable = true;
+    }
+    if (r === 7) { const cf = document.createElement('span'); cf.className = 'coord f'; cf.textContent = file; sqEl.appendChild(cf); }
+    if (c === 0) { const cr = document.createElement('span'); cr.className = 'coord r'; cr.textContent = rank; sqEl.appendChild(cr); }
+
+    sqEl.addEventListener('click', () => onSquareClick(square));
+    sqEl.addEventListener('dragstart', (e) => {
+      const p = game.get(square);
+      if (!p || p.color !== game.turn() || thinking || game.game_over()) { e.preventDefault(); return; }
+      e.dataTransfer.setData('text/plain', square);
+      e.dataTransfer.effectAllowed = 'move';
+      selected = square; render();
+    });
+    sqEl.addEventListener('dragover', (e) => e.preventDefault());
+    sqEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const from = e.dataTransfer.getData('text/plain');
+      if (from && from !== square) makeMove(from, square);
+    });
+    boardEl.appendChild(sqEl);
+  }
+  drawArrows();
+  updateBoardOverlay();
+}
+
+/* ============================================================
+   TAHTA UZERINDE BUYUK OVERLAY
+   ============================================================ */
+function updateBoardOverlay() {
+  if (hint && hint.move) {
+    const p = game.get(hint.move.from);
+    const g = p ? GLYPH[p.type] : '·';
+    overlayEl.classList.add('show');
+    overlayEl.classList.remove('bad');
+    overlayEl.innerHTML = `<span class="tag">SEN OYNA</span><span class="content"><span class="glyph">${g}</span>${hint.move.from} → ${hint.move.to}</span>`;
+  } else if (badHint && badHint.move) {
+    const p = game.get(badHint.move.from);
+    const g = p ? GLYPH[p.type] : '·';
+    overlayEl.classList.add('show', 'bad');
+    overlayEl.innerHTML = `<span class="tag">RAKİP İÇİN OYNA</span><span class="content"><span class="glyph">${g}</span>${badHint.move.from} → ${badHint.move.to}</span>`;
+  } else {
+    overlayEl.classList.remove('show');
+  }
+}
+
+/* ============================================================
+   SVG OKLAR
+   ============================================================ */
+function sqIdx(sq) {
+  const file = sq.charCodeAt(0) - 97, rank = parseInt(sq[1], 10);
+  let row = 8 - rank, col = file;
+  if (flipped) { row = 7 - row; col = 7 - col; }
+  return { row, col };
+}
+function drawArrow(g, from, to, color) {
+  const f = sqIdx(from), t = sqIdx(to);
+  const fx = f.col + 0.5, fy = f.row + 0.5, tx = t.col + 0.5, ty = t.row + 0.5;
+  const dx = tx - fx, dy = ty - fy, len = Math.hypot(dx, dy);
+  if (len < 0.01) return;
+  const ux = dx / len, uy = dy / len;
+  const startOff = 0.28, endOff = 0.42;
+  const x1 = fx + ux * startOff, y1 = fy + uy * startOff;
+  const x2 = tx - ux * endOff,   y2 = ty - uy * endOff;
+  const ns = 'http://www.w3.org/2000/svg';
+
+  // Ana cizgi
+  const line = document.createElementNS(ns, 'line');
+  line.setAttribute('x1', x1); line.setAttribute('y1', y1);
+  line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+  line.setAttribute('stroke', color);
+  line.setAttribute('stroke-width', '0.16');
+  line.setAttribute('stroke-linecap', 'round');
+  line.setAttribute('opacity', '0.9');
+  g.appendChild(line);
+
+  // Ok ucu (polygon — marker sorunu yok)
+  const angle = Math.atan2(dy, dx);
+  const headLen = 0.42, headAngle = Math.PI / 5;
+  const h1x = x2 - headLen * Math.cos(angle - headAngle);
+  const h1y = y2 - headLen * Math.sin(angle - headAngle);
+  const h2x = x2 - headLen * Math.cos(angle + headAngle);
+  const h2y = y2 - headLen * Math.sin(angle + headAngle);
+  const head = document.createElementNS(ns, 'polygon');
+  head.setAttribute('points', `${x2},${y2} ${h1x},${h1y} ${h2x},${h2y}`);
+  head.setAttribute('fill', color);
+  head.setAttribute('opacity', '0.95');
+  g.appendChild(head);
+}
+function drawArrows() {
+  while (arrowsG.firstChild) arrowsG.removeChild(arrowsG.firstChild);
+  if (hint && hint.move) drawArrow(arrowsG, hint.move.from, hint.move.to, '#00ff88');
+  if (badHint && badHint.move) drawArrow(arrowsG, badHint.move.from, badHint.move.to, '#ff4444');
+}
+
+/* ============================================================
+   TIKLAMA
+   ============================================================ */
+function onSquareClick(square) {
+  if (!started || game.game_over() || thinking) return;
+  const piece = game.get(square);
+  if (selected) {
+    if (square === selected) { selected = null; render(); return; }
+    const target = game.moves({ square: selected, verbose: true }).find(m => m.to === square);
+    if (target) { makeMove(selected, square); return; }
+  }
+  if (piece && piece.color === game.turn()) { selected = square; render(); }
+  else { selected = null; render(); }
+}
+function makeMove(from, to) {
+  const mv = game.moves({ square: from, verbose: true }).find(m => m.to === to);
+  if (!mv) return;
+  const obj = { from, to };
+  if (mv.promotion) obj.promotion = 'q';
+  game.move(obj);
+  selected = null; hint = null; badHint = null;
+  afterMove();
+}
+
+/* ============================================================
+   HAMLE SONRASI
+   ============================================================ */
+function afterMove() {
+  render(); renderHistory();
+  if (game.game_over()) { showGameOver(); return; }
+  if (game.turn() === playerColor) computePlayerHint();
+  else computeOpponentHint();
+}
+
+async function computePlayerHint() {
+  thinking = true; hint = null; badHint = null;
+  setBanner('thinking'); setBigTurn('thinking'); render();
+
+  const fen = game.fen();
+  let best = await askBestMove(fen, engineMs);
+
+  // Retry bir kez daha uzun sureyle
+  if ((!best || best === '(none)' || best === '0000' || best.length < 4) && game.fen() === fen) {
+    console.warn('[UI] Ilk arama bos dondu, yeniden deneniyor...');
+    best = await askBestMove(fen, Math.max(engineMs * 2, 1500));
+  }
+
+  if (game.fen() !== fen) { thinking = false; return; }
+  if (!best || best === '(none)' || best === '0000' || best.length < 4) {
+    console.error('[UI] Stockfish gecerli hamle dondurmedi:', best);
+    thinking = false;
+    setBanner('player'); setBigTurn('player');
+    return;
+  }
+
+  hint = { move: { from: best.slice(0, 2), to: best.slice(2, 4) } };
+  console.log('[UI] HINT SET:', hint);
+  thinking = false;
+  render(); renderHistory();
+  setBanner('player'); setBigTurn('player');
+}
+
+async function computeOpponentHint() {
+  thinking = true; hint = null; badHint = null;
+  setBanner('thinking'); setBigTurn('thinking'); render();
+
+  const fen = game.fen();
+  let best = await askBestMove(fen, Math.min(engineMs, 700));
+
+  if ((!best || best === '(none)' || best === '0000' || best.length < 4) && game.fen() === fen) {
+    best = await askBestMove(fen, Math.max(engineMs, 1200));
+  }
+
+  if (game.fen() !== fen) { thinking = false; return; }
+  if (!best || best === '(none)' || best === '0000' || best.length < 4) {
+    thinking = false;
+    setBanner('opponent'); setBigTurn('opponent');
+    return;
+  }
+  badHint = { move: { from: best.slice(0, 2), to: best.slice(2, 4) } };
+  console.log('[UI] BADHINT SET:', badHint);
+  thinking = false;
+  render(); renderHistory();
+  setBanner('opponent'); setBigTurn('opponent');
+}
+
+/* ============================================================
+   GORSELLER
+   ============================================================ */
+function setBanner(state) {
+  const el = document.getElementById('turn-banner');
+  el.className = '';
+  if (state === 'thinking') { el.classList.add('thinking'); el.textContent = '⏳ Stockfish düşünüyor…'; }
+  else if (state === 'player') { el.textContent = '👤 SIRA SENDE'; }
+  else if (state === 'opponent') { el.classList.add('opponent'); el.textContent = '👥 SIRA RAKİPTE (onun hamlesini de sen yap)'; }
+  else if (state === 'gameover') { el.classList.add('gameover'); }
+}
+function setBigTurn(state) {
+  const box = document.getElementById('big-turn');
+  const lbl = document.getElementById('big-label');
+  const mvEl = document.getElementById('big-move');
+  const sub = document.getElementById('big-sub');
+  const playBtn = document.getElementById('btn-play-hint');
+  box.className = ''; playBtn.disabled = true;
+
+  if (state === 'thinking') {
+    box.classList.add('thinking'); lbl.textContent = 'HESAPLANIYOR';
+    mvEl.textContent = '⏳ Stockfish düşünüyor…'; sub.textContent = '';
+    return;
+  }
+  if (state === 'player') {
+    box.classList.add('player'); lbl.textContent = 'SIRA SENDE';
+    if (hint && hint.move) {
+      const p = game.get(hint.move.from); const g = p ? GLYPH[p.type] : '·';
+      mvEl.innerHTML = `<span class="glyph">${g}</span>${hint.move.from}<span class="arrow"> → </span>${hint.move.to}`;
+      sub.textContent = 'Tahtadaki yeşil işareti takip et.';
+      playBtn.disabled = false; playBtn.textContent = '▶ Bu hamleyi oyna';
+    } else {
+      mvEl.textContent = '—';
+      sub.textContent = 'Motor hamle bulamadı';
+    }
+    return;
+  }
+  if (state === 'opponent') {
+    box.classList.add('opponent'); lbl.textContent = 'SIRA RAKİPTE';
+    if (badHint && badHint.move) {
+      const p = game.get(badHint.move.from); const g = p ? GLYPH[p.type] : '·';
+      mvEl.innerHTML = `<span class="glyph">${g}</span>${badHint.move.from}<span class="arrow"> → </span>${badHint.move.to}`;
+      sub.textContent = 'Onun hamlesini de sen oynayacaksın. Kırmızıyı takip et.';
+      playBtn.disabled = false; playBtn.textContent = '▶ Rakip için bu hamleyi oyna';
+    } else {
+      mvEl.textContent = 'Rakip hamlesini yap';
+    }
+  }
+}
+function showGameOver() {
+  hint = null; badHint = null; render();
+  setBanner('gameover'); setBigTurn('gameover');
+  const box = document.getElementById('big-turn');
+  const lbl = document.getElementById('big-label');
+  const mvEl = document.getElementById('big-move');
+  const sub = document.getElementById('big-sub');
+  const banner = document.getElementById('turn-banner');
+  box.classList.add('gameover');
+  if (game.in_checkmate()) {
+    const loser = game.turn();
+    if (loser === playerColor) { banner.textContent = '😢 KAYBETTİN — Şah Mat'; lbl.textContent = 'OYUN BİTTİ'; mvEl.textContent = '😢 Kaybettin'; sub.textContent = 'Geri al ve tekrar dene.'; }
+    else { banner.textContent = '🏆 KAZANDIN — Şah Mat!'; lbl.textContent = 'OYUN BİTTİ'; mvEl.textContent = '🏆 Kazandın!'; sub.textContent = 'Rakip mat oldu.'; }
+  } else if (game.in_stalemate()) { banner.textContent = '🤝 PAT — Berabere'; lbl.textContent = 'OYUN BİTTİ'; mvEl.textContent = '🤝 Pat'; }
+  else if (game.in_draw()) { banner.textContent = '🤝 BERABERE'; lbl.textContent = 'OYUN BİTTİ'; mvEl.textContent = '🤝 Berabere'; }
+  document.getElementById('btn-play-hint').disabled = true;
+}
+function renderHistory() {
+  const h = document.getElementById('history');
+  const hist = game.history();
+  if (hist.length === 0) { h.innerHTML = '<span style="color:#6f7597">Henüz hamle yok</span>'; return; }
+  let out = '';
+  for (let i = 0; i < hist.length; i++) {
+    if (i % 2 === 0) out += `<span class="ply">${i / 2 + 1}.</span>`;
+    const isLast = i === hist.length - 1;
+    out += `<span${isLast ? ' class="now"' : ''}>${hist[i]}</span> `;
+    if (i % 2 === 1) out += '<br>';
+  }
+  h.innerHTML = out; h.scrollTop = h.scrollHeight;
+}
+
+/* ============================================================
+   KONTROLLER
+   ============================================================ */
+document.querySelectorAll('#start-screen [data-color]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    playerColor = btn.dataset.color;
+    document.getElementById('start-screen').classList.add('hidden');
+    started = true;
+    newGame();
+  });
+});
+document.getElementById('power').addEventListener('input', (e) => {
+  engineMs = parseInt(e.target.value, 10);
+  document.getElementById('power-val').textContent = engineMs + ' ms';
+});
+document.getElementById('btn-play-hint').addEventListener('click', () => {
+  if (game.game_over() || thinking) return;
+  const m = (game.turn() === playerColor && hint) ? hint.move : (badHint) ? badHint.move : null;
+  if (!m) return;
+  const obj = { from: m.from, to: m.to };
+  if (m.promotion) obj.promotion = 'q';
+  game.move(obj);
+  selected = null; hint = null; badHint = null;
+  afterMove();
+});
+document.getElementById('btn-undo').addEventListener('click', () => {
+  if (thinking) return;
+  if (game.history().length === 0) return;
+  do { game.undo(); } while (game.history().length > 0 && game.turn() !== playerColor);
+  selected = null; hint = null; badHint = null;
+  activeSearch = null;
+  afterMove();
+});
+document.getElementById('btn-new').addEventListener('click', () => {
+  document.getElementById('start-screen').classList.remove('hidden');
+  started = false;
+  document.getElementById('turn-banner').textContent = 'Rengini seç';
+});
+
+/* ============================================================
+   BASLAT
+   ============================================================ */
+function newGame() {
+  game.reset();
+  selected = null; hint = null; badHint = null; thinking = false;
+  flipped = playerColor === 'b';
+  render(); renderHistory();
+  afterMove();
+}
+
+initEngine();
+game.reset(); render(); renderHistory();
+</script>
+</body>
+</html>
